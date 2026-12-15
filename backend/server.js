@@ -1,111 +1,187 @@
+require("dotenv").config();
+
 const express = require("express");
 const cors = require("cors");
+const mongoose = require("mongoose");
+
+const connectDB = require("./db");
+const Post = require("./models/Post");
+const Comment = require("./models/Comment");
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
 
-const posts = [];
-const comments = [];
-
-let nextPostId = 1;
-
+// Test endpoint
 app.get("/", (req, res) => {
     res.send("Mini Twitter Server is running!");
 });
 
-app.post("/posts", (req, res) => {
+// 1. Get all posts
+app.get("/posts", async (req, res) => {
 
-    const body = req.body;
+    try {
+        const posts = await Post.find();
 
-    const post = {
-        id: nextPostId,
-        name: body.name || body.title,
-        content: body.content
-    };
+        res.json(posts);
 
-    if (!post.name || !post.content) {
-        return res.status(400).json({
-            message: "Name and content are required"
+    } catch (error) {
+        res.status(500).json({
+            message: "Failed to get posts"
         });
     }
-
-    nextPostId++;
-
-    posts.push(post);
-
-    res.status(201).json(post);
 });
 
-app.get("/posts", (req, res) => {
-    res.json(posts);
-});
+// 2. Create a new post
+app.post("/posts", async (req, res) => {
 
-app.get("/posts/:id", (req, res) => {
+    try {
+        const body = req.body || {};
 
-    const id = Number(req.params.id);
+        const name = body.name || body.title;
+        const content = body.content;
 
-    const post = posts.find(p => p.id === id);
+        if (!name || !content) {
+            return res.status(400).json({
+                message: "Name and content are required"
+            });
+        }
 
-    if (!post) {
-        return res.status(404).json({
-            message: "Post not found"
+        const post = await Post.create({
+            name: name,
+            content: content
+        });
+
+        res.status(201).json(post);
+
+    } catch (error) {
+        res.status(500).json({
+            message: "Failed to create post"
         });
     }
-
-    res.json(post);
 });
 
-app.get("/posts/:id/comments", (req, res) => {
+// 3. Get a specific post
+app.get("/posts/:id", async (req, res) => {
 
-    const id = Number(req.params.id);
+    try {
+        const id = req.params.id;
 
-    const post = posts.find(p => p.id === id);
+        if (!mongoose.isObjectIdOrHexString(id)) {
+            return res.status(400).json({
+                message: "Invalid post ID"
+            });
+        }
 
-    if (!post) {
-        return res.status(404).json({
-            message: "Post not found"
+        const post = await Post.findById(id);
+
+        if (!post) {
+            return res.status(404).json({
+                message: "Post not found"
+            });
+        }
+
+        res.json(post);
+
+    } catch (error) {
+        res.status(500).json({
+            message: "Failed to get post"
         });
     }
-
-    const postComments = comments.filter(
-        c => c.postId === id
-    );
-
-    res.json(postComments);
 });
 
-app.post("/posts/:id/comments", (req, res) => {
+// 4. Get comments of a specific post
+app.get("/posts/:id/comments", async (req, res) => {
 
-    const id = Number(req.params.id);
+    try {
+        const id = req.params.id;
 
-    const post = posts.find(p => p.id === id);
+        if (!mongoose.isObjectIdOrHexString(id)) {
+            return res.status(400).json({
+                message: "Invalid post ID"
+            });
+        }
 
-    if (!post) {
-        return res.status(404).json({
-            message: "Post not found"
+        const post = await Post.findById(id);
+
+        if (!post) {
+            return res.status(404).json({
+                message: "Post not found"
+            });
+        }
+
+        const comments = await Comment.find({
+            postId: id
+        });
+
+        res.json(comments);
+
+    } catch (error) {
+        res.status(500).json({
+            message: "Failed to get comments"
         });
     }
+});
 
-    const body = req.body;
+// 5. Create a new comment
+app.post("/posts/:id/comments", async (req, res) => {
 
-    if (!body.comment) {
-        return res.status(400).json({
-            message: "Comment is required"
+    try {
+        const id = req.params.id;
+
+        if (!mongoose.isObjectIdOrHexString(id)) {
+            return res.status(400).json({
+                message: "Invalid post ID"
+            });
+        }
+
+        const post = await Post.findById(id);
+
+        if (!post) {
+            return res.status(404).json({
+                message: "Post not found"
+            });
+        }
+
+        const body = req.body || {};
+
+        if (!body.comment) {
+            return res.status(400).json({
+                message: "Comment is required"
+            });
+        }
+
+        const newComment = await Comment.create({
+            postId: id,
+            comment: body.comment
+        });
+
+        res.status(201).json(newComment);
+
+    } catch (error) {
+        res.status(500).json({
+            message: "Failed to create comment"
         });
     }
-
-    const newComment = {
-        postId: id,
-        comment: body.comment
-    };
-
-    comments.push(newComment);
-
-    res.status(201).json(newComment);
 });
 
-app.listen(3000, () => {
-    console.log("Server running on http://localhost:3000");
-});
+// Connect to MongoDB before starting the server
+async function startServer() {
+
+    try {
+        await connectDB();
+
+        const port = process.env.PORT || 3000;
+
+        app.listen(port, () => {
+            console.log(`Server running on port ${port}`);
+        });
+
+    } catch (error) {
+        console.error("Database connection failed:", error);
+        process.exit(1);
+    }
+}
+
+startServer();
