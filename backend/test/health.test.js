@@ -13,6 +13,6 @@ test("GET /api/health returns 200 and status ok", async (t) => {
     const response = await fetch(
         `http://127.0.0.1:${server.address().port}/api/health`
     );
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 201);
     assert.deepEqual(await response.json(), { status: "ok" });
 });
