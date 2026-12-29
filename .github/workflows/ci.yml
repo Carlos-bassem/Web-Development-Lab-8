@@ -1,0 +1,70 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Docker build check
+        run: docker build -t mini-twitter-backend .
+      - name: Verify standalone Docker container
+        working-directory: .
+        run: |
+          docker network create lab10
+          docker run -d --name lab10-mongo --network lab10 mongo:7
+          docker run -d --name lab10-api --network lab10 -p 5000:5000 -e PORT=5000 -e MONGO_URI=mongodb://lab10-mongo:27017/mini_twitter mini-twitter-backend
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://localhost:5000/api/health
+      - name: Stop standalone containers
+        if: always()
+        run: docker rm -f lab10-api lab10-mongo || true
+      - name: Verify Docker Compose and MongoDB persistence
+        working-directory: .
+        run: |
+          docker compose up --build -d --wait
+          curl -fsS http://localhost:5000/api/health
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          (async () => {
+            const base = 'http://localhost:5000';
+            const post = await fetch(base + '/posts', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'CI test',content:'MongoDB persistence'})});
+            assert.equal(post.status,201);
+            const {id} = await post.json();
+            const comment = await fetch(base + '/posts/' + id + '/comments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({comment:'CI comment'})});
+            assert.equal(comment.status,201);
+            const details = await fetch(base + '/posts/' + id);
+            assert.equal(details.status,200);
+            assert.equal((await details.json()).name,'CI test');
+            const comments = await fetch(base + '/posts/' + id + '/comments');
+            assert.equal(comments.status,200);
+            assert.equal((await comments.json())[0].comment,'CI comment');
+            console.log('MongoDB post and comment integration passed');
+          })().catch(e=>{console.error(e);process.exit(1)});
+          NODE
+          docker compose restart backend
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 http://localhost:5000/api/health
+          node -e "fetch('http://localhost:5000/posts').then(r=>r.json()).then(posts=>{if(!posts.some(p=>p.name==='CI test'))process.exit(1); console.log('Post survived backend restart')}).catch(()=>process.exit(1))"
+      - name: Compose logs
+        if: failure()
+        working-directory: .
+        run: docker compose logs
+      - name: Stop Compose
+        if: always()
+        working-directory: .
+        run: docker compose down -v

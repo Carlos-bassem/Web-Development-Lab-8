@@ -10,8 +10,13 @@ const Comment = require("./models/Comment");
 
 const app = express();
 
-app.use(cors());
+app.use(cors(process.env.CLIENT_URL ? { origin: process.env.CLIENT_URL } : {}));
 app.use(express.json());
+
+// Health endpoint (also used by CI and Railway)
+app.get("/api/health", (req, res) => {
+    res.status(200).json({ status: "ok" });
+});
 
 // Test endpoint
 app.get("/", (req, res) => {
@@ -170,11 +175,12 @@ app.post("/posts/:id/comments", async (req, res) => {
 async function startServer() {
 
     try {
+        if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required");
         await connectDB();
 
-        const port = process.env.PORT || 3000;
+        const port = Number(process.env.PORT || 5000);
 
-        app.listen(port, () => {
+        app.listen(port, "0.0.0.0", () => {
             console.log(`Server running on port ${port}`);
         });
 
@@ -184,4 +190,9 @@ async function startServer() {
     }
 }
 
-startServer();
+// Tests can import the app without starting the database or server.
+if (require.main === module) {
+    startServer();
+}
+
+module.exports = app;
